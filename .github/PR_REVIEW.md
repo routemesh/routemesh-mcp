@@ -56,5 +56,10 @@ service is intentionally still available. The retained Kodus infrastructure
 cleanup remains separate from this repository's activation.
 
 Automatic remediation also cannot commit dependency installation directories
-(`node_modules`, `.venv`, `venv`, `vendor`) or environment files. Fresh verification
+(`node_modules`, `.venv`, `venv`, `vendor`) or environment files (except the editable `.env.example` template). Fresh verification
 dependencies therefore cannot be overwritten by files from the candidate bundle.
+
+The reviewer Apps retain Contents read access. GitHub does not count their
+approvals toward rules requiring a reviewer with write access; the existing
+required reviewer remains necessary. Normal automated remediation never approves
+its own commits or merges a PR.

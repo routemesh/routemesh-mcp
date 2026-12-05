@@ -462,7 +462,7 @@ jobs:
         working-directory: pr
         env:
           CANDIDATE: ${{ steps.prepare.outputs.candidate }}
-        run: git -c core.hooksPath=/dev/null checkout --detach "$CANDIDATE"
+        run: git -c core.hooksPath=/dev/null checkout --force --detach "$CANDIDATE"
       - name: Re-run gates on the final candidate
         id: gates
         if: steps.prepare.outputs.candidate != ''

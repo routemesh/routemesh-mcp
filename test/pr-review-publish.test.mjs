@@ -143,6 +143,7 @@ test("publishing requires passing gates, a current head, protected paths and a v
         git(["config", "user.name", "Author"], author);
         git(["config", "user.email", "author@example.com"], author);
         writeFileSync(join(author, "code.txt"), "before\n");
+        if (scenario.prepare) writeFileSync(join(author, "go.sum"), "original checksums\n");
         git(["add", "-A"], author);
         git(["commit", "-qm", "reviewed"], author);
         const reviewed = git(["rev-parse", "HEAD"], author);
@@ -155,6 +156,7 @@ test("publishing requires passing gates, a current head, protected paths and a v
         const file = scenario.file ?? "code.txt";
         mkdirSync(join(author, file, ".."), { recursive: true });
         writeFileSync(join(author, file), "after\n");
+        if (scenario.prepare) writeFileSync(join(author, "go.sum"), "fixed checksums\n");
         git(["add", "-A"], author);
         git(["commit", "-qm", "Fix finding"], author);
         if (scenario.extraCommit) {
@@ -271,6 +273,24 @@ test("publishing requires passing gates, a current head, protected paths and a v
           assert.match(readFileSync(output, "utf8"), new RegExp(`candidate=${candidate}\\n`));
           assert.equal(git(["rev-parse", "HEAD"], pr), reviewed,
             "preparation must leave dependency installation on the reviewed commit");
+          // Reproduce dependency installation rewriting a tracked checksum file.
+          writeFileSync(join(pr, "go.sum"), "installer-generated checksums\n");
+          const tool = join(pr, "node_modules", "fixture-tool");
+          mkdirSync(join(pr, "node_modules"));
+          writeFileSync(tool, "fresh verification dependency\n");
+          writeFileSync(join(pr, ".git", "info", "exclude"), "node_modules/\n");
+          const workflow = readFileSync(new URL("../.github/workflows/pr-review.yml", import.meta.url), "utf8");
+          const checkout = workflow.split("      - name: Checkout verified candidate")[1]
+            .split("      - name: Re-run gates on the final candidate")[0].match(/run: (.+)/)[1];
+          const checked = spawnSync("bash", ["-c", checkout], {
+            cwd: pr, env: { ...process.env, CANDIDATE: candidate }, encoding: "utf8",
+          });
+          assert.equal(checked.status, 0, checked.stderr);
+          assert.equal(git(["rev-parse", "HEAD"], pr), candidate);
+          assert.equal(readFileSync(join(pr, "go.sum"), "utf8"), "fixed checksums\n");
+          assert.equal(readFileSync(tool, "utf8"), "fresh verification dependency\n");
+          // The publisher has a separate reviewed-head checkout in the actual workflow.
+          git(["checkout", "--force", "--detach", reviewed], pr);
         }
         const run = () =>
           publishCandidate({ directory: artifact, planFile: plan });
