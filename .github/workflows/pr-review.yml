@@ -1,0 +1,521 @@
+name: PR review
+
+# Trusted files come from the pull_request_target workflow SHA.
+# pi's cwd is the PR head, for any base branch.
+# Credentials are RouteMesh organization secrets granted to the selected repositories.
+on:
+  pull_request_target:
+    types: [opened, synchronize, ready_for_review, reopened, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  REVIEW_SHA: ${{ github.event.pull_request.head.sha }}
+  BASE_SHA: ${{ github.event.pull_request.base.sha }}
+
+jobs:
+  requirements:
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !contains(github.event.pull_request.labels.*.name, 'manual-review-only')
+    runs-on: gh-runners
+    timeout-minutes: 60
+    steps:
+      - name: Checkout trusted workflow
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: trusted
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Set up review tools
+        uses: ./trusted/.github/actions/review-tools
+      - name: Checkout pull request head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REVIEW_SHA }}
+          persist-credentials: false
+          path: pr
+          fetch-depth: 1
+      - name: Fetch base commit
+        env:
+          GH_FETCH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth=$(printf 'x-access-token:%s' "$GH_FETCH_TOKEN" | base64 | tr -d '\n')
+          if [ "$(git -C pr rev-parse --is-shallow-repository)" = "true" ]; then
+            git -C pr -c "http.extraheader=AUTHORIZATION: basic ${auth}" fetch --unshallow origin
+          fi
+          git -C pr -c "http.extraheader=AUTHORIZATION: basic ${auth}" fetch --no-tags origin "${BASE_SHA}:refs/remotes/origin/pr-review-base"
+          unset auth
+          git -C pr cat-file -e "${BASE_SHA}^{commit}"
+          git -C pr cat-file -e "${REVIEW_SHA}^{commit}"
+          mb="$(git -C pr merge-base "$REVIEW_SHA" "$BASE_SHA")"
+          echo "MERGE_BASE_SHA=$mb" >> "$GITHUB_ENV"
+      - name: Resolve contract
+        env:
+          PR_REVIEW_LINEAR_TOKEN: ${{ secrets.PR_REVIEW_LINEAR_TOKEN }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+          printf '%s' "${PR_BODY-}" > "$RUNNER_TEMP/pr-body.md"
+          node "$GITHUB_WORKSPACE/trusted/scripts/pr-review.mjs" contract \
+            --branch "$HEAD_REF" \
+            --body-file "$RUNNER_TEMP/pr-body.md" \
+            --out "$RUNNER_TEMP/contract.json"
+      - name: Require Exa API key
+        env:
+          EXA_API_KEY: ${{ secrets.PR_REVIEW_EXA_KEY }}
+        run: test -n "$EXA_API_KEY"
+      - name: Write RouteMesh models
+        env:
+          ROUTEME_LLM_API_KEY: ${{ secrets.PR_REVIEW_REQUIREMENTS_ROUTEMESH_KEY }}
+          PI_CODING_AGENT_DIR: ${{ runner.temp }}/pi-coding-agent
+        run: |
+          mkdir -p "$PI_CODING_AGENT_DIR"
+          node "$GITHUB_WORKSPACE/trusted/scripts/pr-review.mjs" write-models --out "$PI_CODING_AGENT_DIR/models.json"
+      - name: Run requirements review
+        env:
+          PI_KIND: requirements
+          PI_BIN: ${{ runner.temp }}/routemesh-review-tools/node_modules/.bin/pi
+          PI_CWD: ${{ github.workspace }}/pr
+          PI_TOOLS: read,bash,web_search_exa,web_fetch_exa,submit_review
+          PI_CODING_AGENT_DIR: ${{ runner.temp }}/pi-coding-agent
+          SUBMIT_REVIEW_PATH: ${{ runner.temp }}/submit_review.json
+          SUBMIT_EXTENSION: ${{ github.workspace }}/trusted/.agents/extensions/submit-review.ts
+          EXA_EXTENSION: ${{ runner.temp }}/routemesh-review-tools/node_modules/@feniix/pi-exa/extensions/index.ts
+          BOUNDARIES: ${{ github.workspace }}/trusted/.agents/reviewers/boundaries.md
+          ROLE_PROMPT: ${{ github.workspace }}/trusted/.agents/reviewers/requirements.md
+          CONTRACT_FILE: ${{ runner.temp }}/contract.json
+          ROUTEME_LLM_API_KEY: ${{ secrets.PR_REVIEW_REQUIREMENTS_ROUTEMESH_KEY }}
+          EXA_API_KEY: ${{ secrets.PR_REVIEW_EXA_KEY }}
+        run: node "$GITHUB_WORKSPACE/trusted/scripts/pr-review.mjs" pi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: requirements-raw-review
+          path: ${{ runner.temp }}/submit_review.json
+          if-no-files-found: error
+
+  technical:
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !contains(github.event.pull_request.labels.*.name, 'manual-review-only')
+    runs-on: gh-runners
+    timeout-minutes: 60
+    steps:
+      - name: Checkout trusted workflow
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: trusted
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Set up review tools
+        uses: ./trusted/.github/actions/review-tools
+      - name: Checkout pull request head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REVIEW_SHA }}
+          persist-credentials: false
+          path: pr
+          fetch-depth: 1
+      - name: Fetch base commit
+        env:
+          GH_FETCH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth=$(printf 'x-access-token:%s' "$GH_FETCH_TOKEN" | base64 | tr -d '\n')
+          if [ "$(git -C pr rev-parse --is-shallow-repository)" = "true" ]; then
+            git -C pr -c "http.extraheader=AUTHORIZATION: basic ${auth}" fetch --unshallow origin
+          fi
+          git -C pr -c "http.extraheader=AUTHORIZATION: basic ${auth}" fetch --no-tags origin "${BASE_SHA}:refs/remotes/origin/pr-review-base"
+          unset auth
+          git -C pr cat-file -e "${BASE_SHA}^{commit}"
+          git -C pr cat-file -e "${REVIEW_SHA}^{commit}"
+          mb="$(git -C pr merge-base "$REVIEW_SHA" "$BASE_SHA")"
+          echo "MERGE_BASE_SHA=$mb" >> "$GITHUB_ENV"
+      - name: Require Exa API key
+        env:
+          EXA_API_KEY: ${{ secrets.PR_REVIEW_EXA_KEY }}
+        run: test -n "$EXA_API_KEY"
+      - name: Write RouteMesh models
+        env:
+          ROUTEME_LLM_API_KEY: ${{ secrets.PR_REVIEW_TECHNICAL_ROUTEMESH_KEY }}
+          PI_CODING_AGENT_DIR: ${{ runner.temp }}/pi-coding-agent
+        run: |
+          mkdir -p "$PI_CODING_AGENT_DIR"
+          node "$GITHUB_WORKSPACE/trusted/scripts/pr-review.mjs" write-models --out "$PI_CODING_AGENT_DIR/models.json"
+      - name: Run technical review
+        env:
+          PI_KIND: technical
+          PI_BIN: ${{ runner.temp }}/routemesh-review-tools/node_modules/.bin/pi
+          PI_CWD: ${{ github.workspace }}/pr
+          PI_TOOLS: read,bash,web_search_exa,web_fetch_exa,submit_review
+          PI_CODING_AGENT_DIR: ${{ runner.temp }}/pi-coding-agent
+          SUBMIT_REVIEW_PATH: ${{ runner.temp }}/submit_review.json
+          SUBMIT_EXTENSION: ${{ github.workspace }}/trusted/.agents/extensions/submit-review.ts
+          EXA_EXTENSION: ${{ runner.temp }}/routemesh-review-tools/node_modules/@feniix/pi-exa/extensions/index.ts
+          BOUNDARIES: ${{ github.workspace }}/trusted/.agents/reviewers/boundaries.md
+          ROLE_PROMPT: ${{ github.workspace }}/trusted/.agents/reviewers/technical.md
+          ROUTEME_LLM_API_KEY: ${{ secrets.PR_REVIEW_TECHNICAL_ROUTEMESH_KEY }}
+          EXA_API_KEY: ${{ secrets.PR_REVIEW_EXA_KEY }}
+        run: node "$GITHUB_WORKSPACE/trusted/scripts/pr-review.mjs" pi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: technical-raw-review
+          path: ${{ runner.temp }}/submit_review.json
+          if-no-files-found: error
+
+  requirements-publish:
+    # Only this fresh job holds the reviewer App key. It never runs PR code.
+    needs: requirements
+    runs-on: gh-runners
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: requirements-raw-review
+          path: ${{ runner.temp }}/raw
+      - name: Regenerate the trusted requirements contract
+        env:
+          PR_REVIEW_LINEAR_TOKEN: ${{ secrets.PR_REVIEW_LINEAR_TOKEN }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+          printf '%s' "${PR_BODY-}" > "$RUNNER_TEMP/pr-body.md"
+          node scripts/pr-review.mjs contract --branch "$HEAD_REF" --body-file "$RUNNER_TEMP/pr-body.md" --out "$RUNNER_TEMP/contract.json"
+      - name: Validate requirements review against trusted context
+        run: >-
+          node scripts/pr-review.mjs validate-review --role requirements
+          --file "$RUNNER_TEMP/raw/submit_review.json" --sha "$REVIEW_SHA"
+          --contract "$RUNNER_TEMP/contract.json" --out "$RUNNER_TEMP/github-review.json"
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: token
+        with:
+          app-id: ${{ secrets.PR_REVIEW_REQUIREMENTS_APP_ID }}
+          private-key: ${{ secrets.PR_REVIEW_REQUIREMENTS_APP_PRIVATE_KEY }}
+      - name: Post requirements review
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REVIEW_FILE: ${{ runner.temp }}/github-review.json
+        run: node scripts/pr-review.mjs post
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: requirements-review
+          path: ${{ runner.temp }}/github-review.json
+          if-no-files-found: error
+
+  technical-publish:
+    # Only this fresh job holds the reviewer App key. It never runs PR code.
+    needs: technical
+    runs-on: gh-runners
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: technical-raw-review
+          path: ${{ runner.temp }}/raw
+      - name: Create technical review context
+        run: printf '%s\n' '{"source":"pr_body","issues":[],"pr_body":""}' > "$RUNNER_TEMP/contract.json"
+      - name: Validate technical review against trusted context
+        run: >-
+          node scripts/pr-review.mjs validate-review --role technical
+          --file "$RUNNER_TEMP/raw/submit_review.json" --sha "$REVIEW_SHA"
+          --contract "$RUNNER_TEMP/contract.json" --out "$RUNNER_TEMP/github-review.json"
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: token
+        with:
+          app-id: ${{ secrets.PR_REVIEW_TECHNICAL_APP_ID }}
+          private-key: ${{ secrets.PR_REVIEW_TECHNICAL_APP_PRIVATE_KEY }}
+      - name: Post technical review
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REVIEW_FILE: ${{ runner.temp }}/github-review.json
+        run: node scripts/pr-review.mjs post
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: technical-review
+          path: ${{ runner.temp }}/github-review.json
+          if-no-files-found: error
+
+  plan:
+    needs: [requirements-publish, technical-publish]
+    runs-on: gh-runners
+    timeout-minutes: 10
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: requirements-review
+          path: reviews/requirements-review
+      - uses: actions/download-artifact@v4
+        with:
+          name: technical-review
+          path: reviews/technical-review
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: token
+        with:
+          app-id: ${{ secrets.PR_REVIEW_FIXER_APP_ID }}
+          private-key: ${{ secrets.PR_REVIEW_FIXER_APP_PRIVATE_KEY }}
+      - name: Plan remediation
+        id: plan
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_REVIEW_FIXER_APP_SLUG: ${{ secrets.PR_REVIEW_FIXER_APP_SLUG }}
+        run: |
+          set -euo pipefail
+          count="$(node scripts/pr-review.mjs attempts)"
+          node scripts/pr-review.mjs plan \
+            --requirements reviews/requirements-review/github-review.json \
+            --technical reviews/technical-review/github-review.json \
+            --attempts "$count" --out "$RUNNER_TEMP/plan.json"
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.run == 'true'
+        with:
+          name: remediation-plan
+          path: ${{ runner.temp }}/plan.json
+          if-no-files-found: error
+
+  remediate:
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    runs-on: gh-runners
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: trusted
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REVIEW_SHA }}
+          persist-credentials: false
+          path: pr
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: remediation-plan
+          path: ${{ runner.temp }}/plan
+      - name: Set up review tools
+        uses: ./trusted/.github/actions/review-tools
+      - name: Write RouteMesh models
+        env:
+          ROUTEME_LLM_API_KEY: ${{ secrets.PR_REVIEW_FIXER_ROUTEMESH_KEY }}
+          EXA_API_KEY: ${{ secrets.PR_REVIEW_EXA_KEY }}
+          PI_CODING_AGENT_DIR: ${{ runner.temp }}/pi-coding-agent
+        run: |
+          set -euo pipefail
+          test -n "$EXA_API_KEY"
+          mkdir -p "$PI_CODING_AGENT_DIR"
+          node trusted/scripts/pr-review.mjs write-models --out "$PI_CODING_AGENT_DIR/models.json"
+      - name: Install repository dependencies
+        working-directory: pr
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run fixer
+        env:
+          PI_KIND: fix
+          PI_BIN: ${{ runner.temp }}/routemesh-review-tools/node_modules/.bin/pi
+          PI_CWD: ${{ github.workspace }}/pr
+          PI_TOOLS: read,bash,edit,write,web_search_exa,web_fetch_exa,submit_review
+          PI_CODING_AGENT_DIR: ${{ runner.temp }}/pi-coding-agent
+          SUBMIT_REVIEW_PATH: ${{ runner.temp }}/submit_review.json
+          SUBMIT_EXTENSION: ${{ github.workspace }}/trusted/.agents/extensions/submit-review.ts
+          EXA_EXTENSION: ${{ runner.temp }}/routemesh-review-tools/node_modules/@feniix/pi-exa/extensions/index.ts
+          BOUNDARIES: ${{ github.workspace }}/trusted/.agents/reviewers/boundaries.md
+          ROLE_PROMPT: ${{ github.workspace }}/trusted/.agents/remediation.md
+          PLAN_FILE: ${{ runner.temp }}/plan/plan.json
+          ROUTEME_LLM_API_KEY: ${{ secrets.PR_REVIEW_FIXER_ROUTEMESH_KEY }}
+          EXA_API_KEY: ${{ secrets.PR_REVIEW_EXA_KEY }}
+        run: node trusted/scripts/pr-review.mjs pi
+      - name: Restore trusted harness
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: trusted
+      - name: Commit candidate locally
+        id: commit
+        working-directory: pr
+        env:
+          PR_REVIEW_FIXER_APP_SLUG: ${{ secrets.PR_REVIEW_FIXER_APP_SLUG }}
+          SUBMIT_REVIEW_PATH: ${{ runner.temp }}/submit_review.json
+        run: |
+          set -euo pipefail
+          set +e
+          candidate="$(node ../trusted/scripts/pr-review.mjs candidate-commit)"
+          code=$?
+          set -e
+          if [ "$code" -eq 3 ]; then
+            echo "no_changes=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$code" -ne 0 ]; then exit "$code"; fi
+          echo "candidate=$candidate" >> "$GITHUB_OUTPUT"
+      - name: Package outcome
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          CANDIDATE: ${{ steps.commit.outputs.candidate }}
+          NO_CHANGES: ${{ steps.commit.outputs.no_changes }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/candidate"
+          node -e 'const fs=require("fs"); fs.writeFileSync(process.env.RUNNER_TEMP+"/candidate/outcome.json", JSON.stringify({status:process.env.JOB_STATUS,candidate:process.env.CANDIDATE,noChanges:process.env.NO_CHANGES==="true"}));'
+          if [ -f "$RUNNER_TEMP/submit_review.json" ]; then
+            cp "$RUNNER_TEMP/submit_review.json" "$RUNNER_TEMP/candidate/submit_review.json"
+          fi
+          if [ "$JOB_STATUS" = success ] && [ -n "$CANDIDATE" ]; then
+            git -C pr bundle create "$RUNNER_TEMP/candidate/candidate.bundle" HEAD "^${REVIEW_SHA}"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: remediation-candidate
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+
+  verify:
+    # Fresh dependencies prevent the fixer from poisoning ignored files or node_modules.
+    needs: remediate
+    runs-on: gh-runners
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: trusted
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REVIEW_SHA }}
+          persist-credentials: false
+          path: pr
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: remediation-candidate
+          path: ${{ runner.temp }}/candidate
+      - name: Validate candidate before executing code
+        id: prepare
+        env:
+          PR_CWD: ${{ github.workspace }}/pr
+        run: node trusted/scripts/pr-review.mjs prepare-candidate --directory "$RUNNER_TEMP/candidate"
+      - name: Install repository dependencies
+        working-directory: pr
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Re-run gates on the final candidate
+        id: gates
+        if: steps.prepare.outputs.candidate != ''
+        working-directory: pr
+        run: |
+          set -euo pipefail
+          npm run typecheck
+          npm test
+          npm run build
+          node --test test/pr-review*.mjs
+          # Tests must not change the validated commit or leave unstaged edits.
+          test "$(git rev-parse HEAD)" = "${{ steps.prepare.outputs.candidate }}"
+          test -z "$(git status --porcelain)"
+
+  publish:
+    # A fresh runner publishes Git objects only. No PR code runs with this token.
+    needs: [plan, remediate, verify]
+    if: >-
+      always() && needs.plan.result == 'success' &&
+      needs.plan.outputs.run == 'true' && needs.remediate.result != 'cancelled' &&
+      needs.verify.result != 'cancelled'
+    runs-on: gh-runners
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: trusted
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REVIEW_SHA }}
+          persist-credentials: false
+          path: pr
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: remediation-plan
+          path: ${{ runner.temp }}/plan
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: remediation-candidate
+          path: ${{ runner.temp }}/candidate
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: token
+        with:
+          app-id: ${{ secrets.PR_REVIEW_FIXER_APP_ID }}
+          private-key: ${{ secrets.PR_REVIEW_FIXER_APP_PRIVATE_KEY }}
+      - name: Publish validated candidate or record failure
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_REVIEW_FIXER_APP_SLUG: ${{ secrets.PR_REVIEW_FIXER_APP_SLUG }}
+          REMEDIATION_RESULT: ${{ needs.verify.result }}
+          PR_CWD: ${{ github.workspace }}/pr
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: >-
+          node trusted/scripts/pr-review.mjs publish-candidate
+          --directory "$RUNNER_TEMP/candidate" --plan "$RUNNER_TEMP/plan/plan.json"

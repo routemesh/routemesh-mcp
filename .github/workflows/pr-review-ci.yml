@@ -1,0 +1,25 @@
+name: PR review harness
+on:
+  pull_request:
+    paths: ['.agents/**', '.github/actions/review-tools/**', '.github/workflows/pr-review*.yml', 'scripts/pr-review.mjs', 'test/pr-review*.mjs']
+  push:
+    branches: [master]
+    paths: ['.agents/**', '.github/actions/review-tools/**', '.github/workflows/pr-review*.yml', 'scripts/pr-review.mjs', 'test/pr-review*.mjs']
+permissions:
+  contents: read
+jobs:
+  harness:
+    runs-on: gh-runners
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test test/pr-review*.mjs
+      - name: Verify pinned tool installation and warm cache
+        uses: ./.github/actions/review-tools
+      - name: Verify both agent extensions without model credentials
+        run: node .github/actions/review-tools/check.mjs "$RUNNER_TEMP/routemesh-review-tools"

@@ -1,0 +1,4 @@
+# Allow custom self-hosted runner labels used by routemesh ARC (DREAM-974).
+self-hosted-runner:
+  labels:
+    - gh-runners

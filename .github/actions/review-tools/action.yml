@@ -1,0 +1,36 @@
+name: Prepare PR review tools
+description: Restore or install the pinned Pi and Exa tools using the caller's Node 22 runtime.
+runs:
+  using: composite
+  steps:
+    - name: Compute review tool cache key
+      id: cache-key
+      shell: bash
+      env:
+        REVIEW_ACTION_PATH: ${{ github.action_path }}
+      run: |
+        node_version=$(node --version)
+        lock_sha=$(sha256sum "$REVIEW_ACTION_PATH/package-lock.json")
+        printf 'key=routemesh-review-tools-%s-%s-%s-%s\n' "$RUNNER_OS" "$RUNNER_ARCH" "$node_version" "${lock_sha%% *}" >> "$GITHUB_OUTPUT"
+    - name: Restore review tools
+      id: restore
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/routemesh-review-tools
+        key: ${{ steps.cache-key.outputs.key }}
+    - name: Install review tools
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        REVIEW_ACTION_PATH: ${{ github.action_path }}
+        REVIEW_TOOLS_DIR: ${{ runner.temp }}/routemesh-review-tools
+      run: |
+        install -d "$REVIEW_TOOLS_DIR"
+        install -m 0644 "$REVIEW_ACTION_PATH/package.json" "$REVIEW_ACTION_PATH/package-lock.json" "$REVIEW_TOOLS_DIR"
+        npm ci --prefix "$REVIEW_TOOLS_DIR" --registry https://registry.npmjs.org --ignore-scripts --no-audit --no-fund
+    - name: Save review tools cache on the default branch
+      if: steps.restore.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/routemesh-review-tools
+        key: ${{ steps.cache-key.outputs.key }}
