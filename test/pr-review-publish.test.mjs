@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { COMMANDS, MARKER, publishCandidate } from "../scripts/pr-review.mjs";
 
 // Exercise the publisher against real Git bundles and a local bare remote. Only
@@ -20,7 +21,7 @@ test("publishing requires passing gates, a current head, protected paths and a v
     encoding: "utf8",
   }).stdout.trim();
   const cases = [
-    { name: "valid candidate pushes exactly once", pushes: 1, count: 1 },
+    { name: "valid candidate pushes exactly once", prepare: true, pushes: 1, count: 1 },
     { name: "an accepted push finishes while the PR API still reports the old head", staleAfterPush: true, pushes: 1, count: 1 },
     {
       name: "a failed job cannot pass off a success artifact",
@@ -260,6 +261,17 @@ test("publishing requires passing gates, a current head, protected paths and a v
             `unexpected GitHub request: ${options.method ?? "GET"} ${path}`,
           );
         };
+        if (scenario.prepare) {
+          const output = join(dir, "prepare-output");
+          const prepared = spawnSync(process.execPath, [
+            fileURLToPath(new URL("../scripts/pr-review.mjs", import.meta.url)),
+            "prepare-candidate", "--directory", artifact,
+          ], { env: { ...process.env, GITHUB_OUTPUT: output }, encoding: "utf8" });
+          assert.equal(prepared.status, 0, prepared.stderr);
+          assert.match(readFileSync(output, "utf8"), new RegExp(`candidate=${candidate}\\n`));
+          assert.equal(git(["rev-parse", "HEAD"], pr), reviewed,
+            "preparation must leave dependency installation on the reviewed commit");
+        }
         const run = () =>
           publishCandidate({ directory: artifact, planFile: plan });
         if (scenario.error) await assert.rejects(run, scenario.error);
