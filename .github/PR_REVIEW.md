@@ -6,7 +6,7 @@ issues in the PR body, otherwise the body. Only must-fix findings reach the fixe
 Raw reviewer jobs have no App credentials. Fresh publishing jobs rebuild the
 trusted requirements context and validate results before posting App reviews.
 The fixer has at most two attempts. A fresh verification job installs dependencies
-again and runs the final-tree checks. A separate publisher validates Git objects,
+from the reviewed commit before checking out the candidate and running the final-tree checks. A separate publisher validates Git objects,
 protected paths, gates, commit parent and live PR state without executing PR code.
 Normal fast-forward pushes trigger ordinary CI. There is no automatic merge.
 Forks and the `manual-review-only` label skip the lane.
@@ -54,3 +54,7 @@ validated fixer commit. Keep ordinary product CI required as appropriate.
 Rollback reverts the lane and restores the old trigger workflows only if their
 service is intentionally still available. The retained Kodus infrastructure
 cleanup remains separate from this repository's activation.
+
+Automatic remediation also cannot commit dependency installation directories
+(`node_modules`, `.venv`, `venv`, `vendor`) or environment files. Fresh verification
+dependencies therefore cannot be overwritten by files from the candidate bundle.

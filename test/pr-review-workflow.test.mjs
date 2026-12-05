@@ -19,6 +19,13 @@ test('only the separate publisher can push; the fixer job has no App write crede
  const verifier = workflow.split('\n  verify:')[1].split('\n  publish:')[0];
  assert.doesNotMatch(verifier, /APP_PRIVATE_KEY|create-github-app-token|Run fixer/);
  assert.match(verifier, /prepare-candidate/);
+ const candidateCheckout = verifier.indexOf('      - name: Checkout verified candidate');
+ const finalGates = verifier.indexOf('      - name: Re-run gates on the final candidate');
+ assert.ok(candidateCheckout > verifier.indexOf('prepare-candidate') && finalGates > candidateCheckout);
+ const dependencySetup = verifier.slice(verifier.indexOf('prepare-candidate'), candidateCheckout);
+ assert.match(dependencySetup, /setup-|Install|Download/, 'dependency setup must run on the reviewed commit');
+ assert.doesNotMatch(verifier.slice(candidateCheckout, finalGates), /npm ci|go mod download|pip install/);
+
  const gateStep = verifier.split('      - name: Re-run gates on the final candidate')[1];
  for (const command of COMMANDS) assert.ok(gateStep.includes(`          ${command}\n`), `independent gate missing: ${command}`);
  assert.match(gateStep, /git status --porcelain/);

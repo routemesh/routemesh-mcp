@@ -426,7 +426,7 @@ jobs:
           if-no-files-found: error
 
   verify:
-    # Fresh dependencies prevent the fixer from poisoning ignored files or node_modules.
+    # Install dependencies from the reviewed head before checking out candidate code.
     needs: remediate
     runs-on: gh-runners
     timeout-minutes: 90
@@ -457,6 +457,12 @@ jobs:
       - name: Install repository dependencies
         working-directory: pr
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Checkout verified candidate
+        if: steps.prepare.outputs.candidate != ''
+        working-directory: pr
+        env:
+          CANDIDATE: ${{ steps.prepare.outputs.candidate }}
+        run: git -c core.hooksPath=/dev/null checkout --detach "$CANDIDATE"
       - name: Re-run gates on the final candidate
         id: gates
         if: steps.prepare.outputs.candidate != ''

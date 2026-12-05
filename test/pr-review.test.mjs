@@ -1071,7 +1071,7 @@ test("the agent cannot write workflow control files or inherit unrelated credent
 
 test("automatic fixes cannot weaken repository validation entrypoints", () => {
  const review = { sha, summary: "Fix", commands: COMMANDS.map(command => ({ command, exit_code: 0 })) };
- for (const path of ["Justfile", "JUSTFILE", ".npmrc", "nested/.npmrc", "package-lock.json", "tsconfig.json", "tsconfig.build.json", "scripts/test-cms.ts", "tools/render.py", "package.json", "pyproject.toml", "pytest.ini", "tox.ini", ".golangci.yml"]) assert.equal(validateFix({ review, sha, headSha: sha, paths: [path] }), 4, path);
+ for (const path of ["Justfile", "JUSTFILE", ".npmrc", "nested/.npmrc", "npm-shrinkwrap.json", "nested/npm-shrinkwrap.json", "node_modules/.bin/tsc", "nested/node_modules/tool/index.js", ".venv/bin/python", "vendor/modules.txt", ".env", ".env.local", "package-lock.json", "tsconfig.json", "tsconfig.build.json", "scripts/test-cms.ts", "tools/render.py", "package.json", "pyproject.toml", "pytest.ini", "tox.ini", ".golangci.yml"]) assert.equal(validateFix({ review, sha, headSha: sha, paths: [path] }), 4, path);
 });
 
  test("smart rejects a hidden null xhigh mapping", () => {

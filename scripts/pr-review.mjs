@@ -9,7 +9,7 @@ const MODEL_INFO_URL = "https://llm.routeme.sh/v1/model/info";
 const BASE_URL = "https://llm.routeme.sh/v1";
 export const COMMANDS = ["npm run typecheck", "npm test", "npm run build", "node --test test/pr-review*.mjs"];
 const DENIED =
-  /(^|\/)\.github\/workflows\/|(^|\/)\.agents\/|(^|\/)\.github\/actions\/review-tools\/|(^|\/)scripts\/pr-review\.mjs|(^|\/)AGENTS\.md$|(^|\/)test\/pr-review[^/]*\.mjs$|(^|\/)[Jj][Uu][Ss][Tt][Ff][Ii][Ll][Ee]$|(^|\/)package\.json$|(^|\/)pyproject\.toml$|(^|\/)(pytest|tox)\.ini$|(^|\/)\.golangci\.[^/]+$|(^|\/)scripts\/|(^|\/)tools\/|(^|\/)package-lock\.json$|(^|\/)tsconfig[^/]*\.json$|(^|\/)\.npmrc$|workflow-policy|workflow_policy/;
+  /(^|\/)\.github\/workflows\/|(^|\/)\.agents\/|(^|\/)\.github\/actions\/review-tools\/|(^|\/)scripts\/pr-review\.mjs|(^|\/)AGENTS\.md$|(^|\/)test\/pr-review[^/]*\.mjs$|(^|\/)[Jj][Uu][Ss][Tt][Ff][Ii][Ll][Ee]$|(^|\/)package\.json$|(^|\/)pyproject\.toml$|(^|\/)(pytest|tox)\.ini$|(^|\/)\.golangci\.[^/]+$|(^|\/)scripts\/|(^|\/)tools\/|(^|\/)package-lock\.json$|(^|\/)tsconfig[^/]*\.json$|(^|\/)\.npmrc$|(^|\/)npm-shrinkwrap\.json$|(^|\/)(node_modules|\.venv|venv|vendor)(\/|$)|(^|\/)\.env(\.[^/]*)?$|workflow-policy|workflow_policy/;
 
 // Stop the harness without including credentials in the error.
 function fail(message) {
@@ -1193,8 +1193,7 @@ async function main() {
   }
   if (command === "prepare-candidate") {
      const prepared = prepareCandidate({ directory: flag.directory });
-     if (!prepared.noChanges) prepared.git(["checkout", "--detach", prepared.candidate]);
-     appendFileSync(process.env.GITHUB_OUTPUT, `candidate=${prepared.candidate ?? ""}\nno_changes=${prepared.noChanges === true}\n`);
+      appendFileSync(process.env.GITHUB_OUTPUT, `candidate=${prepared.candidate ?? ""}\nno_changes=${prepared.noChanges === true}\n`);
      return;
    }
    if (command === "publish-candidate") {
