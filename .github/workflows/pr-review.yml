@@ -29,7 +29,7 @@ jobs:
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       !contains(github.event.pull_request.labels.*.name, 'manual-review-only')
-    runs-on: gh-runners
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - name: Checkout trusted workflow
@@ -116,7 +116,7 @@ jobs:
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       !contains(github.event.pull_request.labels.*.name, 'manual-review-only')
-    runs-on: gh-runners
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - name: Checkout trusted workflow
@@ -188,7 +188,7 @@ jobs:
   requirements-publish:
     # Only this fresh job holds the reviewer App key. It never runs PR code.
     needs: requirements
-    runs-on: gh-runners
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -237,7 +237,7 @@ jobs:
   technical-publish:
     # Only this fresh job holds the reviewer App key. It never runs PR code.
     needs: technical
-    runs-on: gh-runners
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -278,7 +278,7 @@ jobs:
 
   plan:
     needs: [requirements-publish, technical-publish]
-    runs-on: gh-runners
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       run: ${{ steps.plan.outputs.run }}
@@ -326,7 +326,7 @@ jobs:
   remediate:
     needs: plan
     if: needs.plan.outputs.run == 'true'
-    runs-on: gh-runners
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -428,7 +428,7 @@ jobs:
   verify:
     # Install dependencies from the reviewed head before checking out candidate code.
     needs: remediate
-    runs-on: gh-runners
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -484,7 +484,7 @@ jobs:
       always() && needs.plan.result == 'success' &&
       needs.plan.outputs.run == 'true' && needs.remediate.result != 'cancelled' &&
       needs.verify.result != 'cancelled'
-    runs-on: gh-runners
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
