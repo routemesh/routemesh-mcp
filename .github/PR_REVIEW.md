@@ -1,5 +1,7 @@
 # Repository-local PR review
 
+GK Reviewers replaced this CI lane. `.github/workflows/pr-review.yml` is removed, so the requirements reviewer, technical reviewer, and fixer no longer run. The notes below describe the retired setup.
+
 The requirements and technical reviewers run in parallel on same-repository,
 non-draft PRs. The contract comes from a DREAM issue in the branch name, then
 issues in the PR body, otherwise the body. Only must-fix findings reach the fixer.
